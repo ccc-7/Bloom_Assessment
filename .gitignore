@@ -1,0 +1,23 @@
+# Python temporary files and local environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor settings
+.idea/
+.vscode/
+
+# Secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Local research data and participant records
+data/private/
+data/restricted/
+participants/
+
+# Generated release archives
+releases/
