@@ -13,6 +13,13 @@ venv/
 .env.*
 !.env.example
 .streamlit/secrets.toml
+api_key.txt
+credentials.json
+*.key
+
+# Tool caches
+.pytest_cache/
+.cache/
 
 # Local research data and participant records
 data/private/
