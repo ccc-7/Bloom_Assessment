@@ -11,6 +11,54 @@
 - 当前仅实现 Streamlit 输入原型：可选课程背景、必填题目、可选答案、空白检查及提交内容展示。分类、解释、答案分析、新正式数据集和正式实验尚未实现。
 - 本地唯一旧标签为附注标签 `v0.0.1`，指向 `bb123a8d75ff398a1f6da5a43afda58959a2d3cb`。旧标签、提交、代码和数据保留，不移动、不覆盖。
 
+
+
+
+
+## Final Experiment Gate Audit：TF-IDF + SVM 训练绑定（2026-12-02）
+
+- 本轮仅处理 tfidf_svm 训练依赖：修改 bloom/experiments.py 的门禁及 bloom/data.py 的接口说明，新增 tests/test_svm_training_gate.py。未改变冻结接口、CSV 字段、其他方法分支或已有数据。
+- 原问题：只有配置主动提供 training_cohort_id 才校验映射，SVM 可在缺少训练依赖时通过。现 tfidf_svm 必须提供可读取配置和已验证的数据包上下文，配置必须有非空字符串 training_cohort_id；缺失、空值、非法类型、未知 ID 均 fail closed。
+- question_classification 只能关联 question/train/training cohort；independent_answer_classification 只能关联 answer/train/training cohort，answer_analysis 不作为独立答案分类。引用必须来自当前 manifest 唯一登记的 cohort，包已通过冻结门禁，cohort 冻结时间与 manifest 相同；运行 dataset/schema/guideline/split 版本与该包一致。正式导出原有路径继续重新校验文件、配置哈希、权限和 cohort。
+- 其他方法保持原行为：verb_rule、qwen_zero_shot 不强制 training_cohort_id；qwen_few_shot 保留原 few-shot 训练样本及权限检查。如果这些方法主动提供训练依赖，仍执行原有任务映射校验。
+- 实际执行 D:\AnacondaLoad\envs\bloom\python.exe -B -m unittest discover -s tests -q：71 项全部通过（5.322 秒），保留原 62 项，新增 9 项测试方法及多组子测试。包含两类 SVM 正确绑定的训练/评价导出、缺失依赖、双向错配、非法 ID、缺上下文、版本/冻结/包内注册异常、answer_analysis 拒绝，以及 Verb Rule 与 Qwen Zero-shot 无训练依赖正例。
+- 所有新增数据均为临时合成测试夹具；Qwen Zero-shot 正例只验证本地模板/权限元数据，不调用 API。本轮不执行训练，不证明模型产物实际使用了所声明训练数据；仍需后续训练执行器记录真实训练和产物血缘。未安装依赖、修改正式数据、commit 或 push，等待总控审查。
+
+## Release Gate Bug Fixes（2026-12-02）
+
+- 本轮只修复报告自引用、training cohort/实验任务映射、历史组件运行验证。修改 bloom/release.py、bloom/experiments.py、bloom/data.py，新增 tests/test_gate_bugfixes.py；保留全部已有测试，冻结规范和 CSV 字段不变。
+- 根因一：生成报告与检查报告采用的 artifact_hashes 排除规则不统一，报告在较早的证据读取阶段或前版引用阶段进入已检查产物时可能造成自引用/顺序不一致。现统一使用 binding_artifacts，按实际解析路径排除 manifest 和 report（包含路径别名），在全部依赖读取后核对绑定。report 自身仍受 manifest 中 report_sha256 和 snapshots/最终文件变更检查保护。已覆盖正常包、报告别名、预先篡改、检查中篡改及仅重算报告文件哈希却不匹配实际 artifact map 的拒绝测试。
+- 根因二：原先将 cohort.purpose 与 run.task 直接比较，并要求所有导出与 run.cohort_id 相同，把训练用途误当成评价任务。现显式映射 training+question→question_classification、training+answer→independent_answer_classification，拒绝错配和 answer_analysis/未定义训练任务。分类运行的 cohort_id/evaluation_split 仍指向 dev/test 评价 cohort；训练输入是独立依赖，由既有 config_ref 配置中的 training_cohort_id 绑定，不把 train 加入冻结的 evaluation_split 枚举。Python 导出接口的 task 参数可显式选择分类任务；未提供时按实体类型推导，仍仅限两种分类任务。
+- 根因三：正式导出之前只传 related_runs，无法同时验证已完成历史运行与其逐项预测；仅有 run_id 也不足以证明历史组件完整。现增加 Python 参数 related_predictions、related_answer_predictions，连同 related_runs 一并验证；不增加 CSV 字段。基线依赖须为终止状态，必须带足冻结 roster 的真实逐项状态记录，并通过原有数量、配置字节哈希、版本、cohort、输入指纹、gold join 和组件元数据检查。缺记录/仍 planned 的组件明确拒绝，不把缺失历史当成功。partial/failed/cancelled 只有完整失败/弃权记录才可作为历史证据，其失败不会升级为分类成功。
+- 实际执行 D:\AnacondaLoad\envs\bloom\python.exe -B -m unittest discover -s tests -q：62 项通过（3.240 秒），原 51 项加本轮 11 项测试方法（含多组参数化子测试）。新增正式独立标签匹配导出正例、缺历史预测及组件状态/配置/版本/cohort/预测篡改反例；训练映射同时覆盖无 run 的导出及分类运行绑定的训练依赖。
+- 能力边界：新参数验证调用者提供的历史运行/预测记录及本地配置、快照的一致性，不从运行 ID 自动查找、重建或补造缺失记录，不证明模型实际执行或记录来源真实性；仍无 API 调用器、训练执行器或自动评分。许可证和人工标注事实仍需真实审核。
+- 未改 app.py、requirements.txt、接口文档或旧数据，未安装依赖、调用 API、创建正式数据、commit 或 push。状态记录按实际修复更新，等待总控审查。
+
+## Day 2 Task 01：数据包发布及实验门禁（2026-12-02）
+
+- 增量扩展 bloom/data.py，新增 bloom/release.py、bloom/experiments.py、tests/test_release_gates.py；保留第一版 contracts.py、validation.py 及原 26 项测试。没有更改冻结 v0.1.1 文档、十表字段或旧数据。
+- inspect_package 只读检查磁盘数据包，分别返回 csv_valid、core_valid、manifest_valid、frozen。完整流程为安全路径及严格 JSON/CSV 读取 → 十表契约的单表检查（数据包为七张主表）→ 核心外键/人工裁定/分组及生成血缘 → counts/划分配置/group roster/cohort/输入指纹/权限证据 → validation report 绑定 → 冻结条件。实验三表由 validate_experiments 独立关联当前数据包，不加入 manifest 的七表哈希集合。
+- 新 manifest 校验严格核对嵌套键/类型、实际七表 counts、文件字节哈希/表头/行数、组名单与划分参数、逐样本输入指纹、cohort 用途/分区/权限范围、证据文件存在且非空、报告数据版本和全部已检查产物哈希。复查验证期间文件变化；frozen 字符串不能单独通过门禁。
+- validation_record 返回本地内存审计记录，不写 JSON，也不自动修改 frozen 状态。报告文件的序列化绑定（dataset/schema/validator/time/status/file_hashes/artifact_hashes/errors）是实现产物约定，不增加 CSV 字段，不把报告或 manifest 自身哈希纳入循环依赖。需要前版 lineage 时由调用者提供安全本地引用映射，无法解析或循环则阻断，不推测历史存储路径。
+- validate_experiments 校验预测与题目/答案/运行/组/cohort 的对应、实际三类数量与批次状态、时间顺序、版本/配置哈希、few-shot 训练分区、Qwen 权限和禁止自报概率、独立标签基线双组件引用/复制结果/弃权失败传播/不输出 ALIGN/不重复计费，以及共同比较样本。validate_generation 处理本包实体引用、输出反向关联、目的/状态/时间及生成依赖环，未解析的引用拒绝通过。
+- 旧 export_input 明确仅供 development_fixture 兼容测试，传正式用途会拒绝。正式使用 export_experiment_inputs：每次重读并验证冻结包，training 只取 train，development 只取 dev；heldout_evaluation 只取 test 且必须提供合法 planned run、锁定配置及其文件哈希。任何返回前再比对产物哈希，拒绝被修改的包。相关组件可通过 related_runs 一并提供，不能绕过其各自 cohort 和权限检查。
+- 指定解释器实际执行：D:\AnacondaLoad\envs\bloom\python.exe -B -m unittest discover -s tests -q。最终 51 项测试全部通过（1.197 秒）：原 26 项加新增 25 项。新增覆盖计数错误、cohort 错配、group roster 哈希/内容错误、报告错版本、缺权限证据、CSV 篡改、跨运行孤立引用、运行计数/状态/时间、test 训练/调参拒绝、未冻结导出拒绝，以及正常训练/开发/锁定测试和双组件基线。全部为项目临时目录内程序构造的合成夹具，成功轮次自动清理，不读取旧 12 条试标注。
+- 已实现的是机器可核验的结构、关系、文件完整性和用途门禁；尚不能自动确认许可证真实性/是否撤回、人工裁定语义正确、近重复关系是否漏标、真实模型是否按所记配置执行。时间和角色身份仍须实际操作者负责。系统不签署或证明导师批准，不自动选择来源/规模/课程/比例，不替代正式测试和用户研究安排。
+- 尚无模型调用器、实验执行器、训练或自动评分；门禁不负责执行/发布实验，也不会自动冻结或写出数据包。正式流程必须走新入口，不能把低层开发辅助函数的结果当发布证明。下一步建议总控审查新入口与本地报告序列化约定，再按授权接入离线基线。
+- 未安装依赖、访问网络/API、生成正式数据、修改 app.py/requirements.txt、覆盖历史文件、commit、push 或创建标签。
+
+## Day 1 Task 02：数据契约与验证引擎（2026-12-02）
+
+- 用户已确认 docs/data_interface_v0.1.1.md 为当前开发阶段冻结规范。代码契约固定其字段顺序、类型、R/O/C 标记和文档 SHA-256；本轮未修改该规范及根目录 v0.1.0。
+- 新建 bloom/contracts.py、bloom/data.py、bloom/validation.py 和 tests/test_validation.py、tests/test_input_export.py。采用标准库 csv/json/unittest，不安装新依赖；Python 使用指定 bloom 解释器。
+- 已实现十表的表头/类型/R 必填/枚举/主键检查，以及七张主数据表的核心条件规则、普通/多态/数组/复合外键、父子同组和循环检查、精确排版归一化重复题跨组检查、当前 confirmed 人工最终标注指针、空背景人工依据与无证据答案检查。
+- 三种输入导出只输出冻结规范的文本白名单，拒绝未接受记录、未冻结组、未知/拒绝权限、条件不满足及不匹配的 API provider/service/region/purpose。此模块只构造字典，不调用网络。权限门禁检查已登记血缘来源，不能代替人工确认血缘是否完整或许可是否真实/有效。
+- validate_manifest 当前仅提供基本结构、版本、路径约束、七表字节 SHA-256、表头和行数核查；不等于完整发布验收。尚未实现全部嵌套 manifest/cohort/授权证据文件/规范化输入指纹/计数/历史 lineage 的交叉验收，不能据此宣称数据快照可正式冻结。
+- 核心验证并非冻结规范的全部语义实现：实验三表的跨运行组件引用、完整状态和 Qwen 置信度上下文约束、生成日志全部输入输出引用、近重复/语义证据判断、争议修订分叉的完整裁定仍需后续实现。当前低层 export_input 不接收 manifest，也未验证共同 cohort/数据包级冻结，不能作为正式批量实验入口。
+- 实际运行命令：D:\AnacondaLoad\envs\bloom\python.exe -B -m unittest discover -s tests -v。最终 26 项测试通过（0.094 秒），含规范指纹核对、合成 CSV 往返、哈希损坏/路径逃逸、非法标签、缺字段、重复键、孤立引用、错误裁定、跨分区关系、白名单、权限拒绝及 no_evidence 空答案。所有夹具均程序构造，不读取旧 12 条记录或建立正式数据集。
+- 初轮测试暴露数组/多态 FK 和 Windows 临时目录 ACL 问题，均已修复并重跑。测试使用项目 .cache 下的唯一合成临时目录，成功轮次自动清理其自身文件；此前失败轮次可能残留空临时目录，不用于研究数据。
+- 未修改 app.py、requirements.txt、现有 CSV 或历史材料，未接入模型/API、训练、安装依赖、启动服务、commit、push 或创建标签。界面仍是旧输入原型；数据工具尚未接入页面。下一步先审查本版覆盖边界，再补齐发布/实验门禁，不将字段或核心关系校验当作完整数据集验证。
+
 ## 历史校准材料的边界
 
 旧国际学院课程的 12 条试标注仅作为历史校准材料，不自动并入新数据集，也不进入最终测试集。旧 P06/P11/P12 等审核任务不再作为当前实施主线；其待确认状态没有因项目重启而自动解决。
